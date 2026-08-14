@@ -1,0 +1,780 @@
+// ==UserScript==
+// @name         Ticket Photo Capture POC
+// @namespace    ticket-photo-poc
+// @version      1.0.0
+// @description  Webcam photo capture proof of concept for ticket attachments
+// @author       POC
+// @match        *://*/*
+// @grant        none
+// ==/UserScript==
+
+(function () {
+    'use strict';
+
+    let stream = null;
+    let capturedImage = null;
+    let currentCameraId = null;
+
+    // ------------------------------------------------------------
+    // Create UI
+    // ------------------------------------------------------------
+
+    const container = document.createElement('div');
+
+    container.id = 'ticket-photo-poc';
+
+    container.innerHTML = `
+        <div class="tp-header">
+            <span>📷 Ticket Photo POC</span>
+            <button id="tp-minimize">−</button>
+        </div>
+
+        <div class="tp-body">
+
+            <label for="tp-ticket">
+                Ticket Number
+            </label>
+
+            <input
+                id="tp-ticket"
+                type="text"
+                placeholder="INC-123456"
+                autocomplete="off"
+            />
+
+            <label for="tp-camera">
+                Camera
+            </label>
+
+            <select id="tp-camera">
+                <option value="">Detecting cameras...</option>
+            </select>
+
+            <div class="tp-video-container">
+                <video
+                    id="tp-video"
+                    autoplay
+                    playsinline
+                    muted
+                ></video>
+
+                <div id="tp-video-message">
+                    Camera not started
+                </div>
+            </div>
+
+            <canvas id="tp-canvas"></canvas>
+
+            <div class="tp-buttons">
+
+                <button
+                    id="tp-start"
+                    class="tp-primary"
+                >
+                    Start Camera
+                </button>
+
+                <button
+                    id="tp-capture"
+                    class="tp-primary"
+                    disabled
+                >
+                    📷 Take Photo
+                </button>
+
+                <button
+                    id="tp-retake"
+                    disabled
+                >
+                    Retake Photo
+                </button>
+
+            </div>
+
+            <div class="tp-preview">
+                <div class="tp-preview-title">
+                    Captured Photo
+                </div>
+
+                <img
+                    id="tp-photo"
+                    alt="Captured photo"
+                />
+
+                <div id="tp-no-photo">
+                    No photo captured
+                </div>
+            </div>
+
+            <button
+                id="tp-attach"
+                class="tp-attach"
+                disabled
+            >
+                📎 Attach Photo to Ticket
+            </button>
+
+            <div
+                id="tp-status"
+                class="tp-status"
+            >
+                Ready
+            </div>
+
+        </div>
+    `;
+
+    document.body.appendChild(container);
+
+    // ------------------------------------------------------------
+    // Styling
+    // ------------------------------------------------------------
+
+    const style = document.createElement('style');
+
+    style.textContent = `
+
+        #ticket-photo-poc {
+            position: fixed;
+            right: 20px;
+            bottom: 20px;
+            width: 390px;
+            background: #ffffff;
+            border: 1px solid #ccc;
+            border-radius: 10px;
+            box-shadow: 0 8px 30px rgba(0,0,0,.25);
+            z-index: 2147483647;
+            font-family: Arial, Helvetica, sans-serif;
+            color: #222;
+            overflow: hidden;
+        }
+
+        .tp-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: #222;
+            color: white;
+            padding: 12px 14px;
+            font-size: 15px;
+            font-weight: bold;
+        }
+
+        #tp-minimize {
+            background: transparent;
+            border: none;
+            color: white;
+            font-size: 20px;
+            cursor: pointer;
+            padding: 0 5px;
+        }
+
+        .tp-body {
+            padding: 15px;
+        }
+
+        .tp-body label {
+            display: block;
+            margin-top: 10px;
+            margin-bottom: 5px;
+            font-size: 13px;
+            font-weight: bold;
+        }
+
+        .tp-body input,
+        .tp-body select {
+            box-sizing: border-box;
+            width: 100%;
+            padding: 9px;
+            border: 1px solid #bbb;
+            border-radius: 5px;
+            font-size: 14px;
+            background: white;
+        }
+
+        .tp-video-container {
+            position: relative;
+            margin-top: 15px;
+            width: 100%;
+            aspect-ratio: 4 / 3;
+            background: #111;
+            border-radius: 6px;
+            overflow: hidden;
+        }
+
+        #tp-video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: none;
+        }
+
+        #tp-video-message {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #aaa;
+            font-size: 14px;
+        }
+
+        #tp-canvas {
+            display: none;
+        }
+
+        .tp-buttons {
+            display: flex;
+            gap: 8px;
+            margin-top: 10px;
+        }
+
+        .tp-buttons button {
+            flex: 1;
+            padding: 10px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-weight: bold;
+        }
+
+        .tp-primary {
+            background: #2563eb;
+            color: white;
+        }
+
+        .tp-primary:hover {
+            background: #1d4ed8;
+        }
+
+        .tp-buttons button:disabled {
+            opacity: .45;
+            cursor: not-allowed;
+        }
+
+        .tp-preview {
+            margin-top: 15px;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            overflow: hidden;
+            background: #f7f7f7;
+        }
+
+        .tp-preview-title {
+            padding: 8px;
+            font-size: 12px;
+            font-weight: bold;
+            border-bottom: 1px solid #ddd;
+        }
+
+        #tp-photo {
+            width: 100%;
+            display: none;
+        }
+
+        #tp-no-photo {
+            padding: 25px;
+            text-align: center;
+            color: #999;
+            font-size: 13px;
+        }
+
+        .tp-attach {
+            width: 100%;
+            margin-top: 12px;
+            padding: 11px;
+            border: none;
+            border-radius: 5px;
+            background: #16a34a;
+            color: white;
+            font-weight: bold;
+            cursor: pointer;
+        }
+
+        .tp-attach:hover {
+            background: #15803d;
+        }
+
+        .tp-attach:disabled {
+            opacity: .45;
+            cursor: not-allowed;
+        }
+
+        .tp-status {
+            margin-top: 10px;
+            padding: 8px;
+            border-radius: 5px;
+            background: #eee;
+            font-size: 12px;
+        }
+
+        #ticket-photo-poc.minimized {
+            width: auto;
+        }
+
+        #ticket-photo-poc.minimized .tp-body {
+            display: none;
+        }
+
+    `;
+
+    document.head.appendChild(style);
+
+    // ------------------------------------------------------------
+    // Elements
+    // ------------------------------------------------------------
+
+    const ticketInput =
+        document.getElementById('tp-ticket');
+
+    const cameraSelect =
+        document.getElementById('tp-camera');
+
+    const video =
+        document.getElementById('tp-video');
+
+    const canvas =
+        document.getElementById('tp-canvas');
+
+    const photo =
+        document.getElementById('tp-photo');
+
+    const noPhoto =
+        document.getElementById('tp-no-photo');
+
+    const startButton =
+        document.getElementById('tp-start');
+
+    const captureButton =
+        document.getElementById('tp-capture');
+
+    const retakeButton =
+        document.getElementById('tp-retake');
+
+    const attachButton =
+        document.getElementById('tp-attach');
+
+    const status =
+        document.getElementById('tp-status');
+
+    const videoMessage =
+        document.getElementById('tp-video-message');
+
+    // ------------------------------------------------------------
+    // Status helper
+    // ------------------------------------------------------------
+
+    function setStatus(message) {
+        status.textContent = message;
+        console.log('[Ticket Photo POC]', message);
+    }
+
+    // ------------------------------------------------------------
+    // Stop camera
+    // ------------------------------------------------------------
+
+    function stopCamera() {
+
+        if (!stream) {
+            return;
+        }
+
+        stream.getTracks().forEach(track => {
+            track.stop();
+        });
+
+        stream = null;
+
+        video.srcObject = null;
+
+        video.style.display = 'none';
+
+        videoMessage.style.display = 'flex';
+
+        videoMessage.textContent = 'Camera stopped';
+
+        captureButton.disabled = true;
+    }
+
+    // ------------------------------------------------------------
+    // Start camera
+    // ------------------------------------------------------------
+
+    async function startCamera(cameraId = null) {
+
+        stopCamera();
+
+        try {
+
+            const constraints = {
+                video: cameraId
+                    ? {
+                        deviceId: {
+                            exact: cameraId
+                        }
+                    }
+                    : {
+                        width: {
+                            ideal: 1280
+                        },
+                        height: {
+                            ideal: 720
+                        }
+                    },
+                audio: false
+            };
+
+            setStatus('Requesting camera access...');
+
+            stream =
+                await navigator.mediaDevices
+                    .getUserMedia(constraints);
+
+            video.srcObject = stream;
+
+            video.style.display = 'block';
+
+            videoMessage.style.display = 'none';
+
+            captureButton.disabled = false;
+
+            currentCameraId =
+                stream.getVideoTracks()[0]
+                    .getSettings()
+                    .deviceId;
+
+            setStatus('Camera ready');
+
+            // Now that permission has been granted,
+            // enumerate the cameras.
+            await enumerateCameras();
+
+        } catch (error) {
+
+            console.error(error);
+
+            videoMessage.style.display = 'flex';
+
+            videoMessage.textContent =
+                'Unable to access camera';
+
+            setStatus(
+                'Camera error: ' +
+                error.name
+            );
+
+            alert(
+                'Unable to access the camera.\\n\\n' +
+                'Make sure the browser has permission to use your webcam.'
+            );
+        }
+    }
+
+    // ------------------------------------------------------------
+    // Enumerate cameras
+    // ------------------------------------------------------------
+
+    async function enumerateCameras() {
+
+        if (!navigator.mediaDevices ||
+            !navigator.mediaDevices.enumerateDevices) {
+
+            setStatus(
+                'Camera enumeration is not supported.'
+            );
+
+            return;
+        }
+
+        try {
+
+            const devices =
+                await navigator.mediaDevices
+                    .enumerateDevices();
+
+            const cameras =
+                devices.filter(
+                    device =>
+                        device.kind === 'videoinput'
+                );
+
+            cameraSelect.innerHTML = '';
+
+            if (cameras.length === 0) {
+
+                cameraSelect.innerHTML =
+                    '<option>No cameras detected</option>';
+
+                return;
+            }
+
+            cameras.forEach((camera, index) => {
+
+                const option =
+                    document.createElement('option');
+
+                option.value =
+                    camera.deviceId;
+
+                option.textContent =
+                    camera.label ||
+                    `Camera ${index + 1}`;
+
+                if (
+                    currentCameraId &&
+                    camera.deviceId === currentCameraId
+                ) {
+                    option.selected = true;
+                }
+
+                cameraSelect.appendChild(option);
+            });
+
+            setStatus(
+                `${cameras.length} camera(s) detected`
+            );
+
+        } catch (error) {
+
+            console.error(error);
+
+            setStatus(
+                'Unable to enumerate cameras'
+            );
+        }
+    }
+
+    // ------------------------------------------------------------
+    // Capture photo
+    // ------------------------------------------------------------
+
+    function capturePhoto() {
+
+        if (!stream) {
+            setStatus('Camera is not running.');
+            return;
+        }
+
+        if (!video.videoWidth ||
+            !video.videoHeight) {
+
+            setStatus(
+                'Camera is not ready yet.'
+            );
+
+            return;
+        }
+
+        canvas.width =
+            video.videoWidth;
+
+        canvas.height =
+            video.videoHeight;
+
+        const context =
+            canvas.getContext('2d');
+
+        context.drawImage(
+            video,
+            0,
+            0,
+            canvas.width,
+            canvas.height
+        );
+
+        capturedImage =
+            canvas.toDataURL(
+                'image/jpeg',
+                0.90
+            );
+
+        photo.src =
+            capturedImage;
+
+        photo.style.display =
+            'block';
+
+        noPhoto.style.display =
+            'none';
+
+        retakeButton.disabled =
+            false;
+
+        attachButton.disabled =
+            false;
+
+        setStatus(
+            'Photo captured successfully'
+        );
+    }
+
+    // ------------------------------------------------------------
+    // Retake
+    // ------------------------------------------------------------
+
+    function retakePhoto() {
+
+        capturedImage = null;
+
+        photo.src = '';
+
+        photo.style.display =
+            'none';
+
+        noPhoto.style.display =
+            'block';
+
+        attachButton.disabled =
+            true;
+
+        setStatus(
+            'Ready to take another photo'
+        );
+    }
+
+    // ------------------------------------------------------------
+    // Fake attachment
+    // ------------------------------------------------------------
+
+    function attachPhoto() {
+
+        const ticket =
+            ticketInput.value.trim();
+
+        if (!ticket) {
+
+            alert(
+                'Enter a ticket number first.'
+            );
+
+            ticketInput.focus();
+
+            return;
+        }
+
+        if (!capturedImage) {
+
+            alert(
+                'Take a photo first.'
+            );
+
+            return;
+        }
+
+        setStatus(
+            `Attaching photo to ${ticket}...`
+        );
+
+        attachButton.disabled =
+            true;
+
+        // Fake network delay
+        setTimeout(() => {
+
+            setStatus(
+                `✓ Photo attached to ${ticket}`
+            );
+
+            attachButton.disabled =
+                false;
+
+        }, 1000);
+    }
+
+    // ------------------------------------------------------------
+    // Camera selection changed
+    // ------------------------------------------------------------
+
+    cameraSelect.addEventListener(
+        'change',
+        async function () {
+
+            const cameraId =
+                cameraSelect.value;
+
+            if (!cameraId) {
+                return;
+            }
+
+            await startCamera(cameraId);
+        }
+    );
+
+    // ------------------------------------------------------------
+    // Buttons
+    // ------------------------------------------------------------
+
+    startButton.addEventListener(
+        'click',
+        async function () {
+
+            await startCamera();
+        }
+    );
+
+    captureButton.addEventListener(
+        'click',
+        capturePhoto
+    );
+
+    retakeButton.addEventListener(
+        'click',
+        retakePhoto
+    );
+
+    attachButton.addEventListener(
+        'click',
+        attachPhoto
+    );
+
+    // ------------------------------------------------------------
+    // Minimize
+    // ------------------------------------------------------------
+
+    document
+        .getElementById('tp-minimize')
+        .addEventListener(
+            'click',
+            function () {
+
+                container.classList.toggle(
+                    'minimized'
+                );
+
+                this.textContent =
+                    container.classList.contains(
+                        'minimized'
+                    )
+                        ? '+'
+                        : '−';
+            }
+        );
+
+    // ------------------------------------------------------------
+    // Initial camera enumeration
+    // ------------------------------------------------------------
+
+    if (
+        navigator.mediaDevices &&
+        navigator.mediaDevices.enumerateDevices
+    ) {
+
+        enumerateCameras();
+
+    } else {
+
+        setStatus(
+            'This browser does not support camera access.'
+        );
+    }
+
+    // ------------------------------------------------------------
+    // Cleanup when page is closed
+    // ------------------------------------------------------------
+
+    window.addEventListener(
+        'beforeunload',
+        stopCamera
+    );
+
+})();
